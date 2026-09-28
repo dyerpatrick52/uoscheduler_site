@@ -1,6 +1,5 @@
 import 'dotenv/config';
 import { launchBrowser, closeBrowser } from './browser';
-import { navigateToSearchPage } from './navigation';
 import { scrapeTerms } from './terms';
 import { scrapeSubjects } from './subjects';
 import { scrapeCoursesForSubject } from './courses';
@@ -60,7 +59,7 @@ export async function runScraper(): Promise<void> {
     console.log(`[scraper] Phase 2 complete — ${stats.courses_scraped} courses stored`);
 
     // ── Phase 3: Live Sections ───────────────────────────────────────────────
-    await scrapeLiveSections(session.page, stats);
+    await scrapeLiveSections(stats);
 
     await completeScrapeRun(runId, stats);
     console.log(`[scraper] Run complete — ${stats.terms_scraped} terms, ${stats.subjects_scraped} subjects, ${stats.courses_scraped} courses, ${stats.sections_scraped} sections, ${stats.errors.length} errors`);
@@ -80,25 +79,21 @@ export async function runSections(): Promise<void> {
 
   const runId = await insertScrapeRun();
   const stats = makeEmptyStats();
-  const session = await launchBrowser();
 
   try {
-    await scrapeLiveSections(session.page, stats);
+    await scrapeLiveSections(stats);
     await completeScrapeRun(runId, stats);
     console.log(`[scraper] Sections run complete — ${stats.terms_scraped} terms, ${stats.sections_scraped} sections, ${stats.errors.length} errors`);
   } catch (err) {
     const message = toErrorMessage(err);
     console.error(`[scraper] Fatal error: ${message}`);
     await failScrapeRun(runId, message);
-  } finally {
-    await closeBrowser(session);
   }
 }
 
-async function scrapeLiveSections(page: import('playwright').Page, stats: RunStats): Promise<void> {
+async function scrapeLiveSections(stats: RunStats): Promise<void> {
   console.log('[scraper] Phase 3: Scraping live sections from class search');
-  await withRetry(() => navigateToSearchPage(page));
-  const terms = await withRetry(() => scrapeTerms(page));
+  const terms = await withRetry(() => scrapeTerms());
 
   const termFilters = process.env.TERM_FILTER?.toLowerCase().split(',').map(s => s.trim()).filter(Boolean) ?? [];
   const filteredTerms = termFilters.length
@@ -122,7 +117,7 @@ async function scrapeLiveSections(page: import('playwright').Page, stats: RunSta
         console.log(`[scraper]   Subject ${i + 1}/${limitedSubjects.length}: ${subject.subject_code}`);
         try {
           const courseSections = await withRetry(() =>
-            scrapeSectionsForSubject(page, term.term_code, subject.subject_code)
+            scrapeSectionsForSubject(term.term_code, subject.subject_code)
           );
 
           for (const { course_code, sections } of courseSections) {

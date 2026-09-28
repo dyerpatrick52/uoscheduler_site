@@ -1,15 +1,5 @@
-import { Page } from 'playwright';
-import {
-  navigateToSearchPage,
-  selectTerm,
-  selectSubjectFromLookup,
-  expandAdditionalCriteria,
-  checkYearOfStudy,
-  fillCatalogNumber,
-  uncheckOpenOnly,
-  runSearch,
-  readText,
-} from './navigation';
+import type { CheerioAPI } from 'cheerio';
+import { search, SearchParams } from './http';
 import { getCoursesBySubjectCode } from '../db/queries/courses';
 
 // Top-level result grouping sections by course code. One subject search
@@ -33,59 +23,25 @@ export interface ScrapedSectionResult {
 // Entry point: searches the class search for a given term + subject and
 // returns the scraped sections grouped by course code.
 export async function scrapeSectionsForSubject(
-  page: Page,
   termCode: string,
   subjectCode: string,
 ): Promise<ScrapedCourseSections[]> {
-  await navigateToSearchPage(page);
-  await selectTerm(page, termCode);
-  await selectSubjectFromLookup(page, subjectCode);
-  await uncheckOpenOnly(page);
-  await runSearch(page);
-  await waitForSearchRender(page);
+  const outcome = await search({ termCode, subjectCode });
 
-  const popup = await checkForPopup(page);
-  if (popup === 'no_results') {
-    return [];
-  }
-  if (popup === 'too_many') {
+  if (outcome.kind === 'no_results') return [];
+  if (outcome.kind === 'too_many') {
     console.log(`[scraper]     ${subjectCode} has >300 sections — falling back to year-by-year`);
-    return scrapeSectionsByYear(page, termCode, subjectCode);
+    return scrapeSectionsByYear(termCode, subjectCode);
   }
 
-  const hasResults = await checkForResults(page);
-  if (!hasResults) return [];
-
-  return scrapeAllCourseGroups(page);
-}
-
-// Waits for results, the inline "no results" error, or the popup message box.
-// We catch the timeout so a slow page doesn't crash the whole run.
-async function waitForSearchRender(page: Page): Promise<void> {
-  await page.waitForSelector(
-    '[id^="win0divSSR_CLSRSLT_WRK_GROUPBOX2GP"], #DERIVED_CLSRCH_ERROR_TEXT, #win0divDERIVED_CLSMSG_ERROR_TEXT',
-    { timeout: 60000 }
-  ).catch(() => {});
-}
-
-type PopupKind = 'no_results' | 'too_many';
-
-// Checks whether the PeopleSoft message popup is visible and classifies it.
-// Returns null if no popup is present.
-async function checkForPopup(page: Page): Promise<PopupKind | null> {
-  const el = await page.$('#win0divDERIVED_CLSMSG_ERROR_TEXT');
-  if (!el || !(await el.isVisible())) return null;
-  const text = ((await el.textContent()) ?? '').toLowerCase();
-  if (text.includes('no classes')) return 'no_results';
-  return 'too_many';
+  return scrapeAllCourseGroups(outcome.$);
 }
 
 const YEAR_LABELS = ['1st', '2nd', '3rd', '4th', 'Graduate'];
 
 // Searches once per year-of-study checkbox for subjects that return a >300
-// sections popup when searched by subject alone.
+// sections message when searched by subject alone.
 async function scrapeSectionsByYear(
-  page: Page,
   termCode: string,
   subjectCode: string,
 ): Promise<ScrapedCourseSections[]> {
@@ -94,28 +50,17 @@ async function scrapeSectionsByYear(
 
   for (let yearIndex = 0; yearIndex < YEAR_LABELS.length; yearIndex++) {
     console.log(`[scraper]       Year: ${YEAR_LABELS[yearIndex]}`);
-    await navigateToSearchPage(page);
-    await selectTerm(page, termCode);
-    await selectSubjectFromLookup(page, subjectCode);
-    await expandAdditionalCriteria(page);
-    await checkYearOfStudy(page, yearIndex);
-    await uncheckOpenOnly(page);
-    await runSearch(page);
-    await waitForSearchRender(page);
+    const outcome = await search({ termCode, subjectCode, yearIndex });
 
-    const popup = await checkForPopup(page);
-    if (popup === 'no_results') continue;
-    if (popup === 'too_many') {
+    if (outcome.kind === 'no_results') continue;
+    if (outcome.kind === 'too_many') {
       console.log(`[scraper]       ${YEAR_LABELS[yearIndex]} year still >300 — falling back to course-by-course`);
-      const extra = await scrapeSectionsByCourse(page, termCode, subjectCode, courses, allResults);
+      const extra = await scrapeSectionsByCourse(termCode, subjectCode, courses, allResults);
       mergeResults(allResults, extra);
       continue;
     }
 
-    const hasResults = await checkForResults(page);
-    if (!hasResults) continue;
-
-    mergeResults(allResults, await scrapeAllCourseGroups(page));
+    mergeResults(allResults, scrapeAllCourseGroups(outcome.$));
   }
 
   return allResults;
@@ -124,7 +69,6 @@ async function scrapeSectionsByYear(
 // Searches one course at a time for a subject that still exceeds 300 sections
 // even when filtered by year. Skips courses already captured in alreadyScraped.
 async function scrapeSectionsByCourse(
-  page: Page,
   termCode: string,
   subjectCode: string,
   courses: { course_code: string }[],
@@ -135,23 +79,11 @@ async function scrapeSectionsByCourse(
 
   for (const { course_code } of courses) {
     if (scraped.has(course_code)) continue;
-    const catalogNbr = course_code.replace(/\D/g, '');
-    await navigateToSearchPage(page);
-    await selectTerm(page, termCode);
-    await selectSubjectFromLookup(page, subjectCode);
-    await fillCatalogNumber(page, catalogNbr);
-    await uncheckOpenOnly(page);
-    await runSearch(page);
-    await waitForSearchRender(page);
+    const params: SearchParams = { termCode, subjectCode, catalogNbr: course_code.replace(/\D/g, '') };
+    const outcome = await search(params);
+    if (outcome.kind !== 'results') continue;
 
-    const popup = await checkForPopup(page);
-    if (popup === 'no_results') continue;
-    if (popup === 'too_many') continue;
-
-    const hasResults = await checkForResults(page);
-    if (!hasResults) continue;
-
-    results.push(...await scrapeAllCourseGroups(page));
+    results.push(...scrapeAllCourseGroups(outcome.$));
   }
 
   return results;
@@ -171,41 +103,22 @@ function mergeResults(target: ScrapedCourseSections[], incoming: ScrapedCourseSe
   }
 }
 
-// Returns false if the "no classes found" message is shown, or true if there
-// is at least one course group in the results.
-async function checkForResults(page: Page): Promise<boolean> {
-  const errorText = await readText(page, '#DERIVED_CLSRCH_ERROR_TEXT');
-  if (errorText.length > 0) return false;
-
-  const groupCount = await page.$$eval(
-    '[id^="win0divSSR_CLSRSLT_WRK_GROUPBOX2GP"]',
-    els => els.length
-  );
-  return groupCount > 0;
-}
-
 // The search results are split into groups, one per course (e.g. all ADM 1100
 // sections together). Each #win0divSSR_CLSRSLT_WRK_GROUPBOX2GP$N element is
-// the course header only — sections are not its children. We use
-// compareDocumentPosition to assign each globally-indexed section row to the
-// header that immediately precedes it in the DOM.
-async function scrapeAllCourseGroups(page: Page): Promise<ScrapedCourseSections[]> {
-  const groups = await page.evaluate(() => {
-    const headers  = Array.from(document.querySelectorAll('[id^="win0divSSR_CLSRSLT_WRK_GROUPBOX2GP$"]'));
-    const sections = Array.from(document.querySelectorAll('[id^="MTG_CLASSNAME$"]'));
+// the course header only — sections are not its children. Selecting headers
+// and section rows together yields them in document order, so each section
+// row belongs to the most recent header before it.
+function scrapeAllCourseGroups($: CheerioAPI): ScrapedCourseSections[] {
+  const groups: { headerText: string; indices: number[] }[] = [];
 
-    return headers.map((header, hi) => {
-      const nextHeader = headers[hi + 1];
-      const indices = sections
-        .filter(sec => {
-          const afterThis  = !!(header.compareDocumentPosition(sec) & 4);  // sec follows header
-          const beforeNext = !nextHeader || !!(nextHeader.compareDocumentPosition(sec) & 2); // sec precedes next header
-          return afterThis && beforeNext;
-        })
-        .map(sec => parseInt(sec.id.split('$')[1], 10))
-        .filter(i => !isNaN(i));
-      return { headerText: header.textContent?.trim() ?? '', indices };
-    });
+  $('[id^="win0divSSR_CLSRSLT_WRK_GROUPBOX2GP$"], [id^="MTG_CLASSNAME$"]').each((_, el) => {
+    const id = $(el).attr('id') ?? '';
+    if (id.startsWith('win0div')) {
+      groups.push({ headerText: $(el).text().trim(), indices: [] });
+      return;
+    }
+    const index = parseInt(id.split('$')[1], 10);
+    if (!isNaN(index) && groups.length > 0) groups[groups.length - 1].indices.push(index);
   });
 
   const results: ScrapedCourseSections[] = [];
@@ -214,10 +127,7 @@ async function scrapeAllCourseGroups(page: Page): Promise<ScrapedCourseSections[
     if (!course_code) continue;
 
     // Read all rows for this course first, then post-process.
-    const raw: ScrapedSectionResult[] = [];
-    for (const i of indices) {
-      raw.push(await readSectionRow(page, i));
-    }
+    const raw = indices.map(i => readSectionRow($, i));
 
     // Within each section_code group: carry forward days_times, and pick the
     // best instructor (real name preferred over "Staff").
@@ -270,40 +180,42 @@ async function scrapeAllCourseGroups(page: Page): Promise<ScrapedCourseSections[
   return results;
 }
 
-// Reads a multi-line cell (PeopleSoft separates lines with <br>). innerText
-// respects those breaks; we split, deduplicate, and join with " | ".
-async function readLines(page: Page, selector: string): Promise<string> {
-  try {
-    const raw: string = await page.$eval(selector, el => (el as HTMLElement).innerText);
-    const parts = raw.split('\n').map(s => s.trim()).filter(Boolean);
-    const unique = [...new Set(parts)];
-    return unique.join(' | ');
-  } catch {
-    return '';
-  }
+// Looks up an element by id. The ids contain "$", which would need escaping
+// in a #id selector, so an attribute selector is used instead.
+function byId($: CheerioAPI, id: string) {
+  return $(`[id="${id}"]`);
+}
+
+// Returns the element's text split on <br> (PeopleSoft's line separator),
+// trimmed and with blank lines dropped — the equivalent of innerText lines.
+function readLineList($: CheerioAPI, id: string): string[] {
+  const el = byId($, id).clone();
+  el.find('br').replaceWith('\n');
+  return el.text().split('\n').map(s => s.trim()).filter(Boolean);
+}
+
+// Reads a multi-line cell, deduplicates the lines, and joins with " | ".
+function readLines($: CheerioAPI, id: string): string {
+  return [...new Set(readLineList($, id))].join(' | ');
 }
 
 // Reads the instructor cell for a section row. If the cell contains both
 // "Staff" and real names (e.g. two meeting rows merged into one cell),
 // the real names are preferred and "Staff" is dropped.
-async function readInstructor(page: Page, index: number): Promise<string> {
-  try {
-    const raw: string = await page.$eval(`#MTG_INSTR\\$${index}`, el => (el as HTMLElement).innerText);
-    const parts = raw.split('\n').map(s => s.trim()).filter(Boolean);
-    const unique = [...new Set(parts)];
-    const realNames = unique.filter(n => n !== 'Staff');
-    return (realNames.length > 0 ? realNames : unique).join(' | ');
-  } catch {
-    return '';
-  }
+function readInstructor($: CheerioAPI, index: number): string {
+  const unique = [...new Set(readLineList($, `MTG_INSTR$${index}`))];
+  const realNames = unique.filter(n => n !== 'Staff');
+  return (realNames.length > 0 ? realNames : unique).join(' | ');
 }
 
 // Reads one section row from the results table by its global index.
-async function readSectionRow(page: Page, index: number): Promise<ScrapedSectionResult> {
-  const classname  = await readText(page, `#MTG_CLASSNAME\\$${index}`);
-  const days_times = await readLines(page, `#MTG_DAYTIME\\$${index}`);
-  const instructor = await readInstructor(page, index);
-  const { date_start, date_end } = await readDateRange(page, index);
+function readSectionRow($: CheerioAPI, index: number): ScrapedSectionResult {
+  // textContent-style read: <br> contributes nothing, so "A00-LEC<br />FullSess."
+  // becomes "A00-LECFullSess.", which parseClassName expects.
+  const classname  = byId($, `MTG_CLASSNAME$${index}`).text().trim();
+  const days_times = readLines($, `MTG_DAYTIME$${index}`);
+  const instructor = readInstructor($, index);
+  const { date_start, date_end } = readDateRange($, index);
 
   const { section_code, component, session } = parseClassName(classname);
 
@@ -313,21 +225,15 @@ async function readSectionRow(page: Page, index: number): Promise<ScrapedSection
 // Reads the date range cell. Each line is "YYYY-MM-DD - YYYY-MM-DD" (one per
 // meeting). Returns date_start and date_end as pipe-joined lists preserving
 // position — e.g. "2026-06-22 | 2026-06-22" and "2026-07-31 | 2026-07-31".
-async function readDateRange(page: Page, index: number): Promise<{ date_start: string; date_end: string }> {
-  try {
-    const raw: string = await page.$eval(`#MTG_TOPIC\\$${index}`, el => (el as HTMLElement).innerText);
-    const lines = raw.split('\n').map(s => s.trim()).filter(Boolean);
-    const starts: string[] = [];
-    const ends: string[] = [];
-    for (const line of lines) {
-      const [s, e] = line.split(' - ').map(p => p.trim());
-      starts.push(s ?? '');
-      ends.push(e ?? '');
-    }
-    return { date_start: starts.join(' | '), date_end: ends.join(' | ') };
-  } catch {
-    return { date_start: '', date_end: '' };
+function readDateRange($: CheerioAPI, index: number): { date_start: string; date_end: string } {
+  const starts: string[] = [];
+  const ends: string[] = [];
+  for (const line of readLineList($, `MTG_TOPIC$${index}`)) {
+    const [s, e] = line.split(' - ').map(p => p.trim());
+    starts.push(s ?? '');
+    ends.push(e ?? '');
   }
+  return { date_start: starts.join(' | '), date_end: ends.join(' | ') };
 }
 
 // Parses "X00-DGDSession A" or "SLC2-SEMTerm" into its three parts.
