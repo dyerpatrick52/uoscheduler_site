@@ -5,6 +5,10 @@ import { fetchPage } from './http';
 // in the format "Computer Science (CSI)", from which we parse code and name.
 const CATALOGUE_INDEX_URL = 'https://catalogue.uottawa.ca/en/courses/';
 
+// Links on the index that match the "Name (CODE)" format but aren't subjects.
+// "Download Page (PDF)" links to a PDF of the catalogue.
+const EXCLUDED_CODES = new Set(['PDF']);
+
 export interface ScrapedSubject {
   subject_code: string;
   subject_name: string;
@@ -31,6 +35,6 @@ function extractSubjects($: CheerioAPI): ScrapedSubject[] {
 // Returns null if the text doesn't match the expected format.
 function parseSubjectText(text: string): ScrapedSubject | null {
   const match = text.match(/^(.+?)\s+\(([A-Z]{2,6})\)$/);
-  if (!match) return null;
+  if (!match || EXCLUDED_CODES.has(match[2])) return null;
   return { subject_name: match[1].trim(), subject_code: match[2] };
 }
