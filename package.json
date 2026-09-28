@@ -8,9 +8,9 @@
     "start": "node dist/index.js",
     "dev": "ts-node src/index.ts",
     "dev:scrape": "ts-node run-scraper.ts",
-    "dev:watch": "cross-env HEADLESS=true SLOW_MO=100 TERM_FILTER=spring SUBJECT_LIMIT=5 ts-node run-scraper.ts",
+    "dev:watch": "cross-env TERM_FILTER=spring SUBJECT_LIMIT=5 ts-node run-scraper.ts",
     "sections": "ts-node run-sections.ts",
-    "sections:watch": "cross-env HEADLESS=false SLOW_MO=100 TERM_FILTER=spring ts-node run-sections.ts",
+    "sections:watch": "cross-env TERM_FILTER=spring ts-node run-sections.ts",
     "test:scrape": "ts-node test-scrape.ts",
     "dev:api": "ts-node src/api/index.ts",
     "start:api": "node dist/api/index.js"
@@ -20,8 +20,7 @@
     "dotenv": "^17.3.1",
     "express": "^5.2.1",
     "node-cron": "^3.0.3",
-    "pg": "^8.13.1",
-    "playwright": "^1.50.1"
+    "pg": "^8.13.1"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",

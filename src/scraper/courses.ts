@@ -1,4 +1,5 @@
-import { Page, ElementHandle } from 'playwright';
+import type { CheerioAPI } from 'cheerio';
+import { fetchPage } from './http';
 
 // The uOttawa course catalogue, one page per subject (e.g. /en/courses/csi/).
 // Each page lists every course offered under that subject with title, units,
@@ -20,39 +21,31 @@ interface RawCourseBlock {
   prerequisites: string;
 }
 
-// Navigates to the catalogue page for a subject and returns all courses on it.
+// Fetches the catalogue page for a subject and returns all courses on it.
 // subjectCode is lowercased to build the URL (e.g. "CSI" → /en/courses/csi/).
-export async function scrapeCoursesForSubject(
-  page: Page,
-  subjectCode: string
-): Promise<ScrapedCourse[]> {
-  await page.goto(`${CATALOGUE_BASE_URL}/${subjectCode.toLowerCase()}/`, { waitUntil: 'networkidle' });
-  return extractCourses(page);
+export async function scrapeCoursesForSubject(subjectCode: string): Promise<ScrapedCourse[]> {
+  return extractCourses(await fetchPage(`${CATALOGUE_BASE_URL}/${subjectCode.toLowerCase()}/`));
 }
 
 // Finds all .courseblock elements on the page, extracts raw text from each,
 // then parses them into ScrapedCourse objects. Invalid blocks are dropped.
-async function extractCourses(page: Page): Promise<ScrapedCourse[]> {
-  const rawBlocks = await extractRawBlocks(page);
-  return rawBlocks.map(parseCourseBlock).filter((c): c is ScrapedCourse => c !== null);
+function extractCourses($: CheerioAPI): ScrapedCourse[] {
+  return extractRawBlocks($).map(parseCourseBlock).filter((c): c is ScrapedCourse => c !== null);
 }
 
 // Each .courseblock on the catalogue page contains a title, a description,
 // and optionally a prerequisites/notes block. We grab all three as raw text.
-async function extractRawBlocks(page: Page): Promise<RawCourseBlock[]> {
-  const blocks = await page.$$('.courseblock');
-  return Promise.all(blocks.map(extractRawBlock));
-}
-
-async function extractRawBlock(block: ElementHandle): Promise<RawCourseBlock> {
-  const titleEl  = await block.$('.courseblocktitle');
-  const descEl   = await block.$('.courseblockdesc');
-  const prereqEl = await block.$('.courseblockextra.highlight');
-  return {
-    titleText:     normalizeText((await titleEl?.textContent())  ?? ''),
-    description:   normalizeText((await descEl?.textContent())   ?? ''),
-    prerequisites: normalizeText((await prereqEl?.textContent()) ?? ''),
-  };
+// cheerio's .text() concatenates every match, so .first() keeps it to one
+// element per field.
+function extractRawBlocks($: CheerioAPI): RawCourseBlock[] {
+  return $('.courseblock').map((_, el) => {
+    const block = $(el);
+    return {
+      titleText:     normalizeText(block.find('.courseblocktitle').first().text()),
+      description:   normalizeText(block.find('.courseblockdesc').first().text()),
+      prerequisites: normalizeText(block.find('.courseblockextra.highlight').first().text()),
+    };
+  }).get();
 }
 
 function normalizeText(s: string): string {

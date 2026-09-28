@@ -66,6 +66,11 @@ export async function openSession(): Promise<SearchSession> {
   return { cookies, icsid, stateNum, $ };
 }
 
+// Fetches a plain page (the course catalogue is static HTML) and parses it.
+export async function fetchPage(url: string): Promise<cheerio.CheerioAPI> {
+  return cheerio.load(await request(url, { method: 'GET' }, new Map()));
+}
+
 // Runs one class search and classifies the response. PeopleSoft answers with
 // the results page (UO_PUB_CLSSRCH_RES) or, on "no classes" / "over 300
 // sections", stays on the entry page (UO_PUB_CLSSRCH_ENT) with a message.

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What This Is
 
-A scheduled web scraper for the [uOttawa Public Class Search](https://uocampus.public.uottawa.ca/psc/csprpr9pub/EMPLOYEE/SA/c/UO_SR_AA_MODS.UO_PUB_CLSSRCH.GBL). It uses Playwright to scrape terms, subjects, courses, and sections into a PostgreSQL database. Runs on a cron schedule (Jan 1, May 1, Sep 1 at 02:00) inside Docker.
+A scheduled web scraper for the [uOttawa Public Class Search](https://uocampus.public.uottawa.ca/psc/csprpr9pub/EMPLOYEE/SA/c/UO_SR_AA_MODS.UO_PUB_CLSSRCH.GBL). It fetches pages over plain HTTP (no browser) and parses them with cheerio to scrape terms, subjects, courses, and sections into a PostgreSQL database. Runs on a cron schedule (Jan 1, May 1, Sep 1 at 02:00) inside Docker.
 
 ## Commands
 
@@ -15,7 +15,7 @@ npm run build         # compile TypeScript to dist/
 npm start             # run compiled output
 
 # Test a single scrape without waiting for cron
-npm run test:scrape   # runs test-scrape.ts
+npm run test:scrape   # runs test-scrape.ts (one subject, no DB; TEST_SUBJECT=SEG to change)
 
 # Docker (primary workflow)
 docker compose up --build     # start db + scraper
@@ -25,7 +25,7 @@ docker compose down -v        # stop and wipe database volume
 # Trigger a manual scrape run against a running Docker instance
 docker compose run --rm scraper node -e "require('./dist/scraper').runScraper()"
 
-# Trigger a manual scrape run against a running Docker instance
+# Trigger a sections-only run (phase 3) against a running Docker instance
 docker compose run --rm scraper node -e "require('./dist/scraper').runSections()"
 
 # Logs
@@ -68,13 +68,12 @@ The scraper runs as a long-lived process that waits for cron triggers. On each r
 
 1. `src/index.ts` → starts `src/scheduler/index.ts` (node-cron)
 2. Scheduler calls `src/scraper/index.ts:runScraper()`
-3. `runScraper()` orchestrates the full scrape: browser → terms → subjects → courses → sections
-4. Each scrape operation wraps calls in `withRetry()` (3 attempts, 2s delay) from `src/scraper/retry.ts`
+3. `runScraper()` orchestrates the full scrape: subjects → courses (catalogue) → terms → sections (class search)
+4. Each scrape operation wraps calls in `withRetry()` (3 attempts, 15s delay) from `src/scraper/retry.ts`
 5. Scraped data is upserted into PostgreSQL via `src/db/queries/`
 
 **Scraper layer** (`src/scraper/`):
-- `browser.ts` — launches/closes Playwright Chromium
-- `navigation.ts` — page interactions and CSS selectors
+- `http.ts` — HTTP client. `search()` runs one PeopleSoft class search (fresh session per search: GET for cookies + `ICSID`/`ICStateNum`, then one form POST); `fetchPage()` fetches static catalogue pages. Every request uses `Connection: close` — the load balancer only routes to the session's server via its `BIGipServer*` cookie on new connections, so reused sockets break sessions
 - `terms.ts`, `subjects.ts`, `courses.ts`, `sections.ts` — each scrape their respective data from the uOttawa site
 - `index.ts` — orchestrator that calls scrape → upsert in nested loops (term → subject → course → section)
 

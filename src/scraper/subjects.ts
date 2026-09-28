@@ -1,4 +1,5 @@
-import { Page } from 'playwright';
+import type { CheerioAPI } from 'cheerio';
+import { fetchPage } from './http';
 
 // The uOttawa course catalogue index page. It lists every subject as a link
 // in the format "Computer Science (CSI)", from which we parse code and name.
@@ -9,22 +10,20 @@ export interface ScrapedSubject {
   subject_name: string;
 }
 
-// Navigates to the catalogue index and returns all subjects listed there.
+// Fetches the catalogue index and returns all subjects listed there.
 // This is scraped once at the start of a run and reused for every term,
 // since the subject list is the same regardless of term.
-export async function scrapeSubjects(page: Page): Promise<ScrapedSubject[]> {
-  await page.goto(CATALOGUE_INDEX_URL, { waitUntil: 'networkidle' });
-  return extractSubjects(page);
+export async function scrapeSubjects(): Promise<ScrapedSubject[]> {
+  return extractSubjects(await fetchPage(CATALOGUE_INDEX_URL));
 }
 
 // Finds all links on the catalogue index that point to a subject page
 // (e.g. /en/courses/csi/) but not the index itself (/en/courses/).
 // Each link's text looks like "Computer Science (CSI)".
-async function extractSubjects(page: Page): Promise<ScrapedSubject[]> {
-  const texts = await page.$$eval(
-    'a[href^="/en/courses/"]:not([href="/en/courses/"])',
-    els => els.map(el => el.textContent?.trim() ?? '')
-  );
+function extractSubjects($: CheerioAPI): ScrapedSubject[] {
+  const texts = $('a[href^="/en/courses/"]:not([href="/en/courses/"])')
+    .map((_, el) => $(el).text().trim())
+    .get();
   return texts.map(parseSubjectText).filter((s): s is ScrapedSubject => s !== null);
 }
 

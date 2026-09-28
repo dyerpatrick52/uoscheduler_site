@@ -155,12 +155,11 @@ courses/
         courses.ts            ← Upsert courses
         sections.ts           ← Upsert sections and meetings
     scraper/
-      browser.ts              ← Playwright browser launch/close
-      navigation.ts           ← Page interactions and selectors
+      http.ts                 ← HTTP client for the class search and catalogue
       terms.ts                ← Scrape term dropdown
-      subjects.ts             ← Scrape A–Z subject lookup modal
-      courses.ts              ← Scrape search results per subject
-      sections.ts             ← Scrape detail page per section
+      subjects.ts             ← Scrape subject list from the catalogue
+      courses.ts              ← Scrape catalogue courses per subject
+      sections.ts             ← Scrape class search results per subject
       index.ts                ← Scraper orchestrator
   init/
     schema.sql                ← Auto-run by PostgreSQL on first start

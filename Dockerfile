@@ -1,16 +1,14 @@
-FROM mcr.microsoft.com/playwright:v1.50.1-jammy
-
+FROM node:20-slim AS builder
 WORKDIR /app
-
 COPY package*.json ./
 RUN npm ci
-
-RUN npx playwright install chromium
-
 COPY tsconfig.json ./
 COPY src/ ./src/
-COPY test-scrape.ts ./
-
 RUN npm run build
 
+FROM node:20-slim
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci --omit=dev
+COPY --from=builder /app/dist ./dist
 CMD ["node", "dist/index.js"]

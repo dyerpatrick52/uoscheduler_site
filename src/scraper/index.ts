@@ -1,5 +1,4 @@
 import 'dotenv/config';
-import { launchBrowser, closeBrowser } from './browser';
 import { scrapeTerms } from './terms';
 import { scrapeSubjects } from './subjects';
 import { scrapeCoursesForSubject } from './courses';
@@ -17,14 +16,13 @@ export async function runScraper(): Promise<void> {
 
   const runId = await insertScrapeRun();
   const stats = makeEmptyStats();
-  const session = await launchBrowser();
 
   try {
     // ── Phase 1: Subjects ────────────────────────────────────────────────────
     // Scrape all subjects from the catalogue index and store them in the DB.
     // This is term-independent — the subject list is the same across all terms.
     console.log('[scraper] Phase 1: Scraping subjects from catalogue');
-    const scrapedSubjects = await withRetry(() => scrapeSubjects(session.page));
+    const scrapedSubjects = await withRetry(() => scrapeSubjects());
     for (const subject of scrapedSubjects) {
       await upsertSubject(subject);
     }
@@ -39,7 +37,7 @@ export async function runScraper(): Promise<void> {
       const subject = subjects[i];
       console.log(`[scraper]   Subject ${i + 1}/${subjects.length}: ${subject.subject_code}`);
       try {
-        const courses = await withRetry(() => scrapeCoursesForSubject(session.page, subject.subject_code));
+        const courses = await withRetry(() => scrapeCoursesForSubject(subject.subject_code));
         for (const course of courses) {
           await upsertCourse({
             subject_id:    subject.id,
@@ -67,8 +65,6 @@ export async function runScraper(): Promise<void> {
     const message = toErrorMessage(err);
     console.error(`[scraper] Fatal error: ${message}`);
     await failScrapeRun(runId, message);
-  } finally {
-    await closeBrowser(session);
   }
 }
 
