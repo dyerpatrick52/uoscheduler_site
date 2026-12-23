@@ -1,226 +1,158 @@
-# courses
+# UOScheduler
 
-Automated scraper for the [uOttawa Public Class Search](https://uocampus.public.uottawa.ca/psc/csprpr9pub/EMPLOYEE/SA/c/UO_SR_AA_MODS.UO_PUB_CLSSRCH.GBL).
+Pick your uOttawa courses and see every timetable that actually works.
 
-Scrapes all terms, subjects, courses, and section details into a PostgreSQL database. Runs automatically on a schedule every term.
+UOScheduler is a full-stack web app that collects uOttawa's public course data, builds every conflict-free combination of lectures, labs and tutorials, and shows the results on a weekly calendar.
 
----
+![UOScheduler showing a week of colour-coded classes, with the chosen courses listed on the left](docs/screenshot.webp)
 
-## What Gets Scraped
+> **Status:** UOScheduler launched in 2026 and had 836 unique visitors. The public site is now offline to save on hosting costs, but you can [run it yourself](#run-it-with-docker) with Docker.
 
-| Data | Details |
+## Features
+
+- **Timetable generation:** builds every valid combination of sections for the courses you choose.
+- **Filters:** days off, earliest start, latest end, blocked times, specific sections, no back-to-back classes, and no three classes in a row.
+- **Conflict explanations:** when nothing fits, it tells you which courses clash or which filter ruled everything out.
+- **Sorting and stats:** sort by fewest days, smallest gap, earliest finish or latest start, with weekly hours and the longest gap shown for each timetable.
+- **Sharing and export:** copy a link to your selection, download an `.ics` calendar file, or print to PDF.
+- **Professor ratings:** shows Rate My Professors scores for instructors when they are available.
+- **Light and dark themes**, with a layout that works on phones.
+
+## How it works
+
+```mermaid
+flowchart LR
+  A[uOttawa catalogue<br/>and class search] --> B[Scraper<br/>Playwright]
+  B --> C[(PostgreSQL)]
+  C --> D[API<br/>Express]
+  D --> E[Front end<br/>React]
+```
+
+1. **Scraper** (`src/scraper`): reads subjects and courses from the uOttawa catalogue, then sections and meeting times from the public class search. Failed steps are retried, and each run is logged in the database with its counts and errors.
+2. **API** (`src/api`): serves the course data and generates timetables.
+3. **Front end** (`frontend`): handles course search, filters and the calendar. In production, nginx serves it and forwards `/api` requests to the API.
+
+### Generating timetables
+
+The generator in [`src/api/schedules.ts`](src/api/schedules.ts) works in four steps:
+
+1. Group each course's sections by letter, so a lecture stays with its own labs and tutorials.
+2. List the valid choices for each course: the lecture, plus one section of each other type it needs.
+3. Add one course at a time, dropping any partial timetable as soon as two classes overlap. This avoids building combinations that could never work.
+4. Apply the filters. If nothing is left, check the courses and filters to explain why.
+
+## Tech stack
+
+| Part | Built with |
 |---|---|
-| **Terms** | Term code and name (e.g. `2261` → `2026 Winter Term`) |
-| **Subjects** | Subject code and name per term (e.g. `CSI` → `Computer Science`) |
-| **Courses** | Code, title, units, career, description, prerequisites, attributes |
-| **Sections** | Section code, status, component, session, instruction mode, location, campus, dates, grading, exam info, topic |
-| **Meetings** | Days & times, instructor, date range per meeting slot |
+| Front end | React 19, TypeScript, Vite, Tailwind CSS, FullCalendar |
+| API | Node.js, Express 5, TypeScript |
+| Database | PostgreSQL 16 |
+| Scraper | Playwright, node-cron |
+| Deployment | Docker Compose, nginx |
 
----
+## Run it with Docker
 
-## Prerequisites
+You need [Git](https://git-scm.com/downloads) and [Docker](https://www.docker.com/products/docker-desktop).
 
-Install these before anything else:
-
-- [Docker Desktop](https://www.docker.com/products/docker-desktop) (free) — runs the database and scraper
-- [Git](https://git-scm.com/downloads) — for version control
-- [VS Code](https://code.visualstudio.com) (recommended) — for editing
-
----
-
-## Setup
-
-### 1. Clone the repository
-
-```powershell
-git clone https://github.com/your-username/courses.git
-cd courses
+```bash
+git clone https://github.com/dyerpatrick52/uoscheduler_site.git
+cd uoscheduler_site
+cp .env.example .env        # then set POSTGRES_PASSWORD in .env
+docker compose up --build -d
 ```
 
-### 2. Configure environment variables
+The app is now at <http://localhost>, but its database is empty. Fill it by running the scraper once:
 
-Copy the example env file and open it:
-
-```powershell
-copy .env.example .env
-```
-
-Open `.env` and set a secure password:
-
-```env
-POSTGRES_HOST=db
-POSTGRES_PORT=5432
-POSTGRES_DB=courses
-POSTGRES_USER=courses_user
-POSTGRES_PASSWORD=your_secure_password_here
-```
-
-> ⚠️ `.env` is gitignored and will never be committed. Never commit real credentials.
-
-### 3. Start Docker Desktop
-
-Open Docker Desktop and wait for it to finish starting (the whale icon in the taskbar stops animating).
-
----
-
-## Running
-
-### Start everything
-
-```powershell
-docker compose up --build
-```
-
-This will:
-1. Pull and start a PostgreSQL container
-2. Automatically create all database tables from `init/schema.sql`
-3. Build and start the scraper container
-4. The scraper will wait silently for the next scheduled run
-
-### Stop everything
-
-```powershell
-docker compose down
-```
-
-Your database data is preserved in a Docker volume — it will still be there next time you run `docker compose up`.
-
-### Wipe the database and start fresh
-
-```powershell
-docker compose down -v
-```
-
-> ⚠️ The `-v` flag deletes the database volume. All scraped data will be lost.
-
----
-
-## Schedule
-
-The scraper runs automatically **three times per year**:
-
-| Date | Term |
-|---|---|
-| January 1 at 02:00 | Winter term |
-| May 1 at 02:00 | Spring/Summer term |
-| September 1 at 02:00 | Fall term |
-
-### Trigger a manual run
-
-If you want to run the scraper immediately without waiting for the schedule:
-
-```powershell
+```bash
 docker compose run --rm scraper node -e "require('./dist/scraper').runScraper()"
 ```
 
----
+A full run covers every subject and term, so it takes a while. For a smaller data set, limit the class search to certain terms and a few subjects:
 
-## Database
+```bash
+docker compose run --rm -e TERM_FILTER=winter -e SUBJECT_LIMIT=5 scraper node -e "require('./dist/scraper').runScraper()"
+```
 
-PostgreSQL runs inside Docker on port `5432`. You can connect to it with any database client (e.g. [DBeaver](https://dbeaver.io), [pgAdmin](https://www.pgadmin.org), TablePlus):
+While the containers are running, the scraper also runs by itself at 02:00 on April 1 and May 1. You can change this in `src/scheduler/index.ts`.
 
-| Setting | Value |
+To stop everything, run `docker compose down`. Adding `-v` also deletes the database.
+
+## Develop locally
+
+You need Node.js 22 and Docker. In `.env`, keep `POSTGRES_HOST=localhost` and set `POSTGRES_PORT=5432` to match the Docker database.
+
+```bash
+docker compose up -d db                        # database
+
+npm install
+npm run dev:api                                # API on http://localhost:3000
+
+cd frontend                                    # in a second terminal
+npm install
+npm run dev                                    # front end on http://localhost:5173
+```
+
+To run the scraper outside Docker, install its browser with `npx playwright install chromium`, then use one of these from the project root:
+
+| Command | What it does |
 |---|---|
-| Host | `localhost` |
-| Port | `5432` |
-| Database | `courses` |
-| User | `courses_user` |
-| Password | *(whatever you set in `.env`)* |
+| `npm run dev:scrape` | Full run: subjects, courses and sections |
+| `npm run sections` | Sections only, using the subjects already in the database |
 
-### Schema
+### Environment variables
 
-```
-terms
-  └── subjects        (term_id → terms)
-        └── courses   (subject_id → subjects)
-              └── sections       (course_id → courses)
-                    └── section_meetings  (section_id → sections)
-```
+| Variable | Purpose |
+|---|---|
+| `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Database connection. Docker Compose sets the host and port for its own containers. |
+| `TERM_FILTER` | Only scrape sections for terms whose name contains this text. Separate several with commas. |
+| `SUBJECT_LIMIT` | Only scrape sections for the first few subjects. |
+| `HEADLESS`, `SLOW_MO` | Set `HEADLESS=false` to watch the browser, and `SLOW_MO` to slow it down. Local use only. |
+| `RMP_SCHOOL_ID` | Rate My Professors school ID. Defaults to uOttawa. |
 
----
+## API
 
-## Project Structure
+These are the API's own paths. Through the front end, add `/api` in front.
 
-```
-courses/
-  src/
-    index.ts                  ← Entry point, starts the scheduler
-    scheduler/
-      index.ts                ← Cron job (Jan 1, May 1, Sep 1)
-    db/
-      client.ts               ← PostgreSQL connection pool
-      queries/
-        terms.ts              ← Upsert terms
-        subjects.ts           ← Upsert subjects
-        courses.ts            ← Upsert courses
-        sections.ts           ← Upsert sections and meetings
-    scraper/
-      browser.ts              ← Playwright browser launch/close
-      navigation.ts           ← Page interactions and selectors
-      terms.ts                ← Scrape term dropdown
-      subjects.ts             ← Scrape A–Z subject lookup modal
-      courses.ts              ← Scrape search results per subject
-      sections.ts             ← Scrape detail page per section
-      index.ts                ← Scraper orchestrator
-  init/
-    schema.sql                ← Auto-run by PostgreSQL on first start
-  .env                        ← Your credentials (gitignored)
-  .env.example                ← Safe template to commit
-  docker-compose.yml          ← Defines db and scraper containers
-  Dockerfile                  ← Builds the scraper image
-  package.json
-  tsconfig.json
+| Method | Path | Returns |
+|---|---|---|
+| `GET` | `/health` | Service status |
+| `GET` | `/terms` | All terms |
+| `GET` | `/subjects` | All subjects |
+| `GET` | `/subjects/:subjectCode/courses` | Courses in a subject |
+| `GET` | `/terms/:termCode/subjects/:subjectCode/courses/:courseCode/sections` | Sections of a course in a term |
+| `POST` | `/schedules/generate` | Valid timetables, or the reasons none exist |
+| `GET` | `/rmp/rating?name=` | Rate My Professors rating for an instructor |
+| `POST` | `/feedback` | Saves a feedback message |
+
+Example body for `/schedules/generate`:
+
+```json
+{
+  "term_code": "2261",
+  "courses": ["CSI 2110", "MAT 1341"],
+  "filters": {
+    "free_days": ["Fr"],
+    "earliest_start": "09:00",
+    "no_three_in_row": true
+  }
+}
 ```
 
----
+## Project structure
 
-## Viewing Logs
-
-```powershell
-# All containers
-docker compose logs -f
-
-# Scraper only
-docker compose logs -f scraper
-
-# Database only
-docker compose logs -f db
+```
+src/
+  api/         Express API and timetable generator
+  db/          Database connection and queries
+  scheduler/   Scheduled scraper runs
+  scraper/     Playwright scraper
+frontend/      React app and nginx config
+init/          Database schema, applied on first start
 ```
 
----
+## Disclaimer
 
-## GitHub
+UOScheduler is an independent student project. It is not affiliated with or endorsed by the University of Ottawa. Always confirm your timetable in the university's own system before you enrol.
 
-### First push
-
-```powershell
-git init
-git add .
-git commit -m "initial commit"
-git remote add origin https://github.com/your-username/courses.git
-git push -u origin main
-```
-
-### Subsequent pushes
-
-```powershell
-git add .
-git commit -m "your message"
-git push
-```
-
----
-
-## Troubleshooting
-
-**Docker Desktop not running**
-> Make sure Docker Desktop is open and fully started before running `docker compose up`.
-
-**Port 5432 already in use**
-> Another PostgreSQL instance is running on your machine. Stop it, or change the port in `docker-compose.yml` and `.env`.
-
-**Scraper fails to connect to the database**
-> The scraper waits for the database to be healthy before starting. If it still fails, run `docker compose down` and `docker compose up --build` again.
-
-**Want to change the schedule?**
-> Edit the cron expression in `src/scheduler/index.ts`. Cron format: `minute hour day month weekday`.
+Built by [Patrick Dyer](https://portfolio.pdyer.ca).
