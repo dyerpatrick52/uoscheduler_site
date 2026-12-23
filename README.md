@@ -56,8 +56,8 @@ The generator in [`src/api/schedules.ts`](src/api/schedules.ts) works in four st
 You need [Git](https://git-scm.com/downloads) and [Docker](https://www.docker.com/products/docker-desktop).
 
 ```bash
-git clone https://github.com/dyerpatrick52/courses.git
-cd courses
+git clone https://github.com/dyerpatrick52/uoscheduler_site.git
+cd uoscheduler_site
 cp .env.example .env        # then set POSTGRES_PASSWORD in .env
 docker compose up --build -d
 ```
